@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Trailmark hiking tracker</title>
+<meta name="claude:search" content="A hiking tracker you install on your phone. It records a hike with GPS and shows distance, elevation gain and loss, current altitude and estimated calories burned, with an elevation profile and a route outline. Finished hikes are kept in a history list and can be exported as GPX files.">
+<meta name="theme-color" content="#123d2c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+:root{color-scheme:dark;--bg:#123d2c;--deep:#0b2a1e;--panel:#184a36;--ink:#f3f1e7;--mute:#b9c7b8;--line:#2d634b;--accent:#ffb238;--red:#ff7a5c}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--deep);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:calc(env(safe-area-inset-top,0px) + 12px) max(16px,env(safe-area-inset-right)) 8px max(16px,env(safe-area-inset-left));background:var(--bg)}
+h1{font-size:22px;margin:0;letter-spacing:-.01em}
+h2{font-size:20px;margin:0 0 12px}
+main{max-width:720px;margin:0 auto}
+.band{padding:16px max(16px,env(safe-area-inset-left)) 20px}
+#hero{background:var(--bg);padding-top:4px}
+#status{font-size:14px;color:var(--mute);display:flex;gap:8px;align-items:center}
+.dot{width:10px;height:10px;border-radius:50%;background:#7d8f80;flex:none}
+.dot.on{background:#6fe39a}.dot.warn{background:var(--accent)}.dot.off{background:var(--red)}
+#clock{font:700 clamp(48px,15vw,72px)/1 system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.02em;margin:10px 0 2px}
+.sub{color:var(--mute);font-size:14px}
+#profile{display:block;width:100%;height:clamp(150px,34vh,260px);margin-top:12px}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--line);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.stat{background:var(--bg);padding:12px 16px}
+.stat b{display:block;font:700 clamp(28px,8vw,38px)/1.05 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.stat b small{font-size:.5em;font-weight:600;color:var(--mute);margin-left:3px}
+.stat span{font-size:14px;color:var(--mute)}
+.stat.hot b{color:var(--accent)}
+.controls{display:flex;gap:10px;padding:16px max(16px,env(safe-area-inset-left)) calc(16px + env(safe-area-inset-bottom,0px));background:var(--bg)}
+button{font:600 17px/1 system-ui,sans-serif;min-height:52px;border-radius:14px;border:0;padding:0 18px;color:var(--ink);background:var(--panel);cursor:pointer;flex:1}
+button.go{background:var(--accent);color:#1d1406}
+button.stop{background:var(--red);color:#24100a}
+button.small{flex:none;min-height:44px;font-size:15px;padding:0 14px}
+button:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:2px}
+button:disabled{opacity:.45}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:end}
+label{display:grid;gap:6px;font-size:14px;color:var(--mute);flex:1 1 140px}
+input{font:16px system-ui,sans-serif;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--deep);color:var(--ink);padding:0 12px;width:100%}
+#route{display:block;width:100%;height:180px;background:var(--panel);border-radius:14px;margin-top:4px}
+.hike{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:14px 0;border-top:1px solid var(--line)}
+.hike h3{margin:0;font-size:16px}
+.hike p{margin:0;color:var(--mute);font-size:14px;grid-column:1}
+.hike .acts{grid-row:1/3;grid-column:2;display:flex;gap:6px;align-items:center}
+.note{font-size:14px;color:var(--mute);margin:8px 0 0}
+.empty{color:var(--mute);padding:8px 0}
+dialog{background:var(--panel);color:var(--ink);border:0;border-radius:18px;padding:20px;max-width:min(420px,92vw)}
+dialog::backdrop{background:#0009}
+dialog .row{margin-top:16px}
+#toast{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:#000c;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s}
+#toast.show{opacity:1}
+@media (prefers-reduced-motion:reduce){#toast{transition:none}}
+</style>
+</head>
+<body>
+<header><h1>Trailmark</h1><div id="status"><span class="dot" id="gpsdot"></span><span id="gpstxt">GPS idle</span></div></header>
+<main>
+<section id="hero" class="band">
+  <div class="sub" id="phase">Ready when you are</div>
+  <div id="clock">0:00:00</div>
+  <div class="sub" id="altnow">Altitude —</div>
+  <svg id="profile" role="img" aria-label="Elevation profile of the current hike"></svg>
+</section>
+<div class="stats">
+  <div class="stat"><b id="sDist">0.00<small>km</small></b><span>Distance</span></div>
+  <div class="stat"><b id="sGain">0<small>m</small></b><span>Elevation gain</span></div>
+  <div class="stat hot"><b id="sCal">0<small>kcal</small></b><span>Est. calories</span></div>
+  <div class="stat"><b id="sLoss">0<small>m</small></b><span>Elevation loss</span></div>
+  <div class="stat"><b id="sPace">—<small>min/km</small></b><span>Avg pace</span></div>
+  <div class="stat"><b id="sHigh">—<small>m</small></b><span>Highest point</span></div>
+</div>
+<div class="controls">
+  <button id="bStart" class="go">Start hike</button>
+  <button id="bPause" hidden>Pause</button>
+  <button id="bFinish" class="stop" hidden>Finish</button>
+</div>
+
+<section class="band">
+  <h2>Route outline</h2>
+  <svg id="route" role="img" aria-label="Shape of the route walked"></svg>
+  <p class="note">Keep the app open with the screen on while hiking: most phones stop GPS for web apps once the screen locks. Trailmark keeps the screen awake while recording.</p>
+</section>
+
+<section class="band">
+  <h2>You</h2>
+  <div class="row">
+    <label for="wBody">Body weight (kg)<input id="wBody" type="number" inputmode="decimal" min="20" max="250" step="0.5" value="65"></label>
+    <label for="wPack">Backpack (kg)<input id="wPack" type="number" inputmode="decimal" min="0" max="60" step="0.5" value="5"></label>
+  </div>
+  <p class="note">Calories are estimated from your weight plus pack, walking speed and slope (ACSM walking equation). Treat them as a guide, not a measurement.</p>
+</section>
+
+<section class="band">
+  <h2>Past hikes</h2>
+  <div id="history"></div>
+</section>
+</main>
+
+<dialog id="dlg"><h2 id="dlgT"></h2><p id="dlgB"></p><div class="row"><button id="dlgNo">Cancel</button><button id="dlgYes" class="stop">OK</button></div></dialog>
+<div id="toast" role="status"></div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const KEY_CUR = 'trailmark.current', KEY_HIST = 'trailmark.history', KEY_ME = 'trailmark.me';
+const load = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d } catch (e) { return d } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) {} };
+
+// ---------- state ----------
+const blank = () => ({ id: Date.now(), start: null, elapsed: 0, runFrom: null, running: false,
+  pts: [], dist: 0, gain: 0, loss: 0, kcal: 0, high: null, low: null, ref: null, sAlt: null, last: null, sPos: null, rd: 0 });
+// repair anything odd in storage so a corrupted value can never break the page
+const fin = (v, d) => (v != null && v !== '' && isFinite(v)) ? +v : d;
+function fixHike(h) {
+  if (!h || typeof h !== 'object' || Array.isArray(h) || !Array.isArray(h.pts)) return null;
+  h.pts = h.pts.filter(p => p && isFinite(p.lat) && isFinite(p.lon) && isFinite(p.t) && p.lat !== null && p.lon !== null && p.t !== null);
+  for (const k of ['elapsed', 'dist', 'gain', 'loss', 'kcal']) h[k] = fin(h[k], 0);
+  for (const k of ['high', 'low', 'ref', 'sAlt', 'start']) h[k] = fin(h[k], null);
+  if (!h.id) h.id = Date.now();
+  if (h.running && h.runFrom == null || h.runFrom != null && !isFinite(h.runFrom)) h.runFrom = Date.now();
+  if (h.last && !(isFinite(h.last.lat) && isFinite(h.last.lon) && isFinite(h.last.t))) h.last = null;
+  return h;
+}
+let hike = fixHike(load(KEY_CUR, null));
+let hist = load(KEY_HIST, []);
+hist = Array.isArray(hist) ? hist.map(fixHike).filter(Boolean) : [];
+let me = load(KEY_ME, null);
+me = { body: fin(me && me.body, 0) > 0 ? +me.body : 65, pack: fin(me && me.pack, -1) >= 0 ? +me.pack : 5 };
+let watchId = null, wake = null, lastFix = null;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+$('wBody').value = me.body; $('wPack').value = me.pack;
+for (const id of ['wBody', 'wPack']) $(id).addEventListener('change', () => {
+  me = { body: +$('wBody').value > 0 ? +$('wBody').value : 65, pack: Math.max(0, +$('wPack').value || 0) }; save(KEY_ME, me);
+});
+
+// ---------- maths ----------
+const R = 6371000, rad = d => d * Math.PI / 180;
+function hav(a, b) {
+  const dLat = rad(b.lat - a.lat), dLon = rad(b.lon - a.lon);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+const STEP = 4;      // metres of climb before it counts (filters GPS altitude noise)
+const MAX_ACC = 35;  // ignore fixes worse than this (metres)
+
+// ACSM walking equation: VO2 (ml/kg/min) = 3.5 + 0.1*v + 1.8*v*grade, v in m/min
+// runM (optional): horizontal metres the climb was gained over. Climb is released in >=4 m steps,
+// so judging its grade against one short segment would wrongly hit the grade clamp.
+function kcalFor(distM, dtMin, climbM, runM) {
+  if (!(dtMin > 0) || !(distM >= 0)) return 0;
+  climbM = +climbM || 0;
+  const v = Math.min(distM / dtMin, 120);   // cap at ~7 km/h, walking range
+  const run = runM > 0 ? runM : distM;
+  const grade = run > 0 ? Math.max(-0.3, Math.min(0.4, climbM / run)) : 0;
+  // downhill: ~1/3 of the uphill-equivalent cost is a common rough adjustment
+  const g = grade >= 0 ? grade : -grade / 3;
+  const o2 = (3.5 + 0.1 * v) * dtMin + 1.8 * g * (runM > 0 ? runM : v * dtMin);   // ml per kg
+  const mass = (+me.body || 65) + (+me.pack || 0);
+  return o2 * mass / 1000 * 5;              // ~5 kcal per litre O2
+}
+
+// forget smoothing state so nothing is counted across a pause / app restart
+function breakTrack() { hike.last = null; hike.sPos = null; hike.sAlt = null; hike.ref = null; hike.rd = 0; }
+
+function onFix(p) {
+  const c = p.coords;
+  lastFix = { acc: c.accuracy, alt: c.altitude };
+  setGps(c.accuracy <= MAX_ACC ? 'on' : 'warn', c.accuracy <= MAX_ACC ? `GPS ±${Math.round(c.accuracy)} m` : `Weak GPS ±${Math.round(c.accuracy)} m`);
+  if (!hike || !hike.running || !(c.accuracy <= MAX_ACC) || !isFinite(c.latitude) || !isFinite(c.longitude)) { render(); return; }
+  const alt = c.altitude != null && isFinite(c.altitude) ? c.altitude : null;
+  const pt = { lat: c.latitude, lon: c.longitude, alt, t: p.timestamp || Date.now(), acc: c.accuracy };
+  const S = hike.sPos;
+  // further than 29 km/h beyond its own accuracy from the track: a GPS jump, drop it
+  if (S && Math.max(0, hav(S, pt) - pt.acc) / Math.max(1, (pt.t - S.t) / 1000) > 8) { render(); return; }
+  // smooth position: GPS scatters several metres even when standing still
+  hike.sPos = S ? { lat: S.lat + 0.4 * (pt.lat - S.lat), lon: S.lon + 0.4 * (pt.lon - S.lon), t: pt.t } : { lat: pt.lat, lon: pt.lon, t: pt.t };
+  if (alt != null) {
+    hike.sAlt = hike.sAlt == null ? alt : hike.sAlt + 0.3 * (alt - hike.sAlt);   // smooth altitude
+    if (hike.ref == null) hike.ref = hike.sAlt;   // count climb from the first altitude reading
+  }
+  const q = { lat: hike.sPos.lat, lon: hike.sPos.lon, alt, t: pt.t, acc: pt.acc };
+  const L = hike.last;
+  if (!L) { accept(q, 0, 0); return; }
+  const d = hav(L, q);
+  if (d < Math.max(5, c.accuracy * 0.6)) { render(); return; } // jitter while standing still
+  if (d / Math.max(1, (q.t - L.t) / 1000) > 8) { render(); return; } // >29 km/h: a GPS jump
+  hike.rd = (+hike.rd || 0) + d;
+  let climb = 0, run = 0;
+  if (hike.sAlt != null && hike.ref != null) {
+    const diff = hike.sAlt - hike.ref;
+    if (diff >= STEP) { hike.gain += diff; climb = diff; }
+    else if (diff <= -STEP) { hike.loss -= diff; climb = diff; }
+    if (climb) { hike.ref = hike.sAlt; run = hike.rd; hike.rd = 0; }
+  }
+  hike.dist += d;
+  hike.kcal += kcalFor(d, (q.t - L.t) / 60000, climb, run);
+  accept(q, d, climb);
+}
+function accept(pt, d, climb) {
+  const a = hike.sAlt;
+  if (a != null) { hike.high = hike.high == null ? a : Math.max(hike.high, a); hike.low = hike.low == null ? a : Math.min(hike.low, a); }
+  hike.pts.push({ lat: +pt.lat.toFixed(6), lon: +pt.lon.toFixed(6), alt: a == null ? null : Math.round(a * 10) / 10, t: pt.t, d: Math.round(hike.dist) });
+  hike.last = pt;
+  save(KEY_CUR, hike);
+  render();
+}
+function onErr(e) {
+  setGps('off', e.code === 1 ? 'Location blocked' : 'No GPS signal');
+  if (e.code === 1) toast('Allow location for Trailmark in your browser settings');
+}
+
+// ---------- recording ----------
+function startGps() {
+  if (!('geolocation' in navigator)) { setGps('off', 'No GPS on this device'); return; }
+  if (watchId == null) watchId = navigator.geolocation.watchPosition(onFix, onErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+  setGps('warn', 'Finding GPS…');
+}
+function stopGps() { if (watchId != null) navigator.geolocation.clearWatch(watchId); watchId = null; setGps('', 'GPS idle'); }
+async function keepAwake() {
+  try { if ('wakeLock' in navigator && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null }); } } catch (e) {}
+}
+function letSleep() { try { wake && wake.release() } catch (e) {} wake = null; }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && hike && hike.running) keepAwake(); });
+
+function elapsed() { return hike ? hike.elapsed + (hike.running ? Date.now() - hike.runFrom : 0) : 0; }
+
+$('bStart').addEventListener('click', () => {
+  if (!hike) hike = blank();
+  if (!hike.start) hike.start = Date.now();
+  hike.running = true; hike.runFrom = Date.now();
+  breakTrack();  // don't draw a straight line (or count climb) across a pause
+  save(KEY_CUR, hike); startGps(); keepAwake(); render();
+});
+$('bPause').addEventListener('click', () => {
+  hike.elapsed = elapsed(); hike.running = false; hike.runFrom = null;
+  save(KEY_CUR, hike); stopGps(); letSleep(); render();
+});
+$('bFinish').addEventListener('click', async () => {
+  if (!await ask('Finish this hike?', 'It will be saved to your past hikes.', 'Finish')) return;
+  hike.elapsed = elapsed(); hike.running = false; hike.end = Date.now();
+  const { ref, sAlt, last, runFrom, running, sPos, rd, ...keep } = hike;
+  if (keep.pts.length) { hist.unshift(keep); save(KEY_HIST, hist); toast('Hike saved'); } else toast('Nothing recorded, hike discarded');
+  hike = null; try { localStorage.removeItem(KEY_CUR) } catch (e) {}
+  stopGps(); letSleep(); render(); renderHist();
+});
+
+// ---------- dialog / toast ----------
+function ask(t, b, yes) {
+  return new Promise(res => {
+    const d = $('dlg'); $('dlgT').textContent = t; $('dlgB').textContent = b; $('dlgYes').textContent = yes;
+    const done = v => { $('dlgYes').onclick = $('dlgNo').onclick = d.oncancel = null; if (d.open) d.close(); res(v); };
+    $('dlgYes').onclick = () => done(true); $('dlgNo').onclick = () => done(false);
+    d.oncancel = () => done(false);  // Escape key / Android back button counts as Cancel
+    d.showModal();
+  });
+}
+let tt;
+function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 2600); }
+function setGps(cls, txt) { $('gpsdot').className = 'dot ' + cls; $('gpstxt').textContent = txt; }
+
+// ---------- formatting ----------
+const hms = ms => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
+const km = m => (m / 1000).toFixed(2);
+const pace = (ms, m) => { if (m < 50) return '—'; const s = ms / 1000 / (m / 1000); return `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`; };
+const unit = (v, u) => `${v}<small>${u}</small>`;
+
+// ---------- charts ----------
+const svgNS = 'http://www.w3.org/2000/svg';
+function drawProfile(svg, pts) {
+  const W = svg.clientWidth || 320, H = svg.clientHeight || 180;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const a = pts.filter(p => p.alt != null);
+  if (a.length < 2) {
+    // resting mountain silhouette until there is data
+    svg.innerHTML = `<path d="M0 ${H} L${W*.18} ${H*.55} L${W*.3} ${H*.68} L${W*.52} ${H*.22} L${W*.66} ${H*.45} L${W*.78} ${H*.35} L${W} ${H*.6} L${W} ${H} Z" fill="#1d5a41"/>
+      <path d="M${W*.45} ${H*.34} L${W*.52} ${H*.22} L${W*.585} ${H*.33} L${W*.55} ${H*.31} L${W*.52} ${H*.35} L${W*.49} ${H*.31} Z" fill="#f3f1e7" opacity=".85"/>
+      <text x="${W/2}" y="${H-14}" text-anchor="middle" fill="#b9c7b8" font-size="14">${a.length ? 'Collecting altitude…' : 'Your elevation profile draws here'}</text>`;
+    return;
+  }
+  let lo = Math.min(...a.map(p => p.alt)), hi = Math.max(...a.map(p => p.alt));
+  if (hi - lo < 20) { const m = (hi + lo) / 2; lo = m - 10; hi = m + 10; }
+  const maxD = Math.max(1, a[a.length - 1].d), pl = 40, pb = 22, pt = 10;
+  const x = d => pl + (W - pl - 6) * d / maxD, y = v => pt + (H - pt - pb) * (1 - (v - lo) / (hi - lo));
+  const line = a.map((p, i) => `${i ? 'L' : 'M'}${x(p.d).toFixed(1)} ${y(p.alt).toFixed(1)}`).join('');
+  const last = a[a.length - 1];
+  svg.innerHTML = `<defs><linearGradient id="pg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb238" stop-opacity=".55"/><stop offset="1" stop-color="#ffb238" stop-opacity=".05"/></linearGradient></defs>
+    <line x1="${pl}" x2="${W}" y1="${y(hi)}" y2="${y(hi)}" stroke="#2d634b"/><line x1="${pl}" x2="${W}" y1="${y(lo)}" y2="${y(lo)}" stroke="#2d634b"/>
+    <text x="${pl-6}" y="${y(hi)+4}" text-anchor="end" fill="#b9c7b8" font-size="13">${Math.round(hi)}</text>
+    <text x="${pl-6}" y="${y(lo)+4}" text-anchor="end" fill="#b9c7b8" font-size="13">${Math.round(lo)}</text>
+    <path d="${line} L${x(last.d)} ${H-pb} L${pl} ${H-pb} Z" fill="url(#pg)"/>
+    <path d="${line}" fill="none" stroke="#ffb238" stroke-width="2.5" stroke-linejoin="round"/>
+    <circle cx="${x(last.d)}" cy="${y(last.alt)}" r="5" fill="#ffb238" stroke="#123d2c" stroke-width="2"/>
+    <text x="${pl}" y="${H-4}" fill="#b9c7b8" font-size="13">0 km</text>
+    <text x="${W-6}" y="${H-4}" text-anchor="end" fill="#b9c7b8" font-size="13">${km(maxD)} km</text>`;
+}
+function drawRoute(svg, pts) {
+  const W = svg.clientWidth || 320, H = svg.clientHeight || 180;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  if (pts.length < 2) { svg.innerHTML = `<text x="${W/2}" y="${H/2+5}" text-anchor="middle" fill="#b9c7b8" font-size="14">Your path appears once you start moving</text>`; return; }
+  const k = Math.cos(rad(pts[0].lat));
+  const xs = pts.map(p => p.lon * k), ys = pts.map(p => p.lat);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const s = Math.min((W - 32) / Math.max(x1 - x0, 1e-6), (H - 32) / Math.max(y1 - y0, 1e-6));
+  const ox = (W - (x1 - x0) * s) / 2, oy = (H - (y1 - y0) * s) / 2;
+  const P = pts.map((p, i) => [ox + (xs[i] - x0) * s, H - oy - (ys[i] - y0) * s]);
+  const e = P[P.length - 1];
+  svg.innerHTML = `<path d="${P.map((q, i) => (i ? 'L' : 'M') + q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join('')}" fill="none" stroke="#f3f1e7" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="${P[0][0]}" cy="${P[0][1]}" r="6" fill="#6fe39a"/><text x="${P[0][0] > W - 50 ? P[0][0]-10 : P[0][0]+10}" y="${P[0][1]+5}" text-anchor="${P[0][0] > W - 50 ? 'end' : 'start'}" fill="#b9c7b8" font-size="13">Start</text>
+    <circle cx="${e[0]}" cy="${e[1]}" r="6" fill="#ffb238"/>`;
+}
+
+// ---------- render ----------
+function render() {
+  const h = hike || blank(), t = elapsed();
+  $('clock').textContent = hms(t);
+  $('phase').textContent = !hike ? 'Ready when you are' : hike.running ? 'Recording hike' : 'Paused';
+  const alt = h.sAlt != null ? h.sAlt : lastFix && lastFix.alt;
+  $('altnow').textContent = alt != null ? `Altitude ${Math.round(alt)} m` : (lastFix ? 'Altitude not reported by this phone yet' : 'Altitude —');
+  $('sDist').innerHTML = unit(km(h.dist), 'km');
+  $('sGain').innerHTML = unit(Math.round(h.gain), 'm');
+  $('sLoss').innerHTML = unit(Math.round(h.loss), 'm');
+  $('sCal').innerHTML = unit(Math.round(h.kcal), 'kcal');
+  $('sPace').innerHTML = unit(pace(t, h.dist), 'min/km');
+  $('sHigh').innerHTML = unit(h.high != null ? Math.round(h.high) : '—', 'm');
+  $('bStart').hidden = !!(hike && hike.running);
+  $('bStart').textContent = hike ? 'Resume' : 'Start hike';
+  $('bPause').hidden = !(hike && hike.running);
+  $('bFinish').hidden = !hike;
+  drawProfile($('profile'), h.pts);
+  drawRoute($('route'), h.pts);
+}
+function renderHist() {
+  const el = $('history');
+  if (!hist.length) { el.innerHTML = '<p class="empty">Finished hikes are saved here on this phone.</p>'; return; }
+  el.innerHTML = hist.map((h, i) => {
+    const d = new Date(h.start);
+    return `<div class="hike"><h3>${esc(d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))} · ${esc(d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))}</h3>
+      <p>${km(h.dist)} km · ↑${Math.round(h.gain)} m ↓${Math.round(h.loss)} m · ${Math.round(h.kcal)} kcal · ${hms(h.elapsed)}</p>
+      <div class="acts"><button class="small" data-gpx="${i}">GPX</button><button class="small" data-del="${i}" aria-label="Delete hike">Delete</button></div></div>`;
+  }).join('');
+}
+$('history').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.del != null) {
+    if (!await ask('Delete this hike?', 'This cannot be undone.', 'Delete')) return;
+    hist.splice(+b.dataset.del, 1); save(KEY_HIST, hist); renderHist();
+  } else if (b.dataset.gpx != null) exportGpx(hist[+b.dataset.gpx]);
+});
+function exportGpx(h) {
+  const pts = h.pts.map(p => `<trkpt lat="${p.lat}" lon="${p.lon}">${p.alt != null ? `<ele>${p.alt}</ele>` : ''}<time>${new Date(p.t).toISOString()}</time></trkpt>`).join('\n');
+  const gpx = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Trailmark" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>Hike ${esc(new Date(h.start).toLocaleString())}</name><trkseg>\n${pts}\n</trkseg></trk></gpx>`;
+  const url = URL.createObjectURL(new Blob([gpx], { type: 'application/gpx+xml' }));
+  const a = document.createElement('a'); a.href = url; a.download = `hike-${h.id}.gpx`; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+// ---------- boot ----------
+if (hike && hike.running) { startGps(); keepAwake(); breakTrack(); toast('Hike resumed after reopening'); }
+render(); renderHist();
+setInterval(() => { if (hike && hike.running) $('clock').textContent = hms(elapsed()); }, 1000);
+const ro = new ResizeObserver(() => render()); ro.observe($('profile'));
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+window.__trailmark = { kcalFor, hav };
+}
+</script>
+</body>
+</html>
