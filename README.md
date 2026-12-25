@@ -20,6 +20,11 @@ No server and no account: all data stays in the phone's browser storage.
 
 Keep the app open with the screen on while hiking: phones pause GPS for web apps when the screen locks.
 
+## How the data is processed
+
+See the block diagram in [`docs/data-flow.html`](docs/data-flow.html). It's also online at
+https://bteoh99.github.io/Health_Hiking_App/docs/data-flow.html.
+
 ## Files
 
 | File | Purpose |
@@ -28,6 +33,7 @@ Keep the app open with the screen on while hiking: phones pause GPS for web apps
 | `sw.js` | Service worker that caches the app for offline use |
 | `manifest.webmanifest` | App name, colours and icons for installing |
 | `icon-*.png` | App icons |
+| `docs/data-flow.html` | Block diagram of how GPS data becomes distance, elevation and calories |
 
 ## Run locally
 
