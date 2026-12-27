@@ -29,6 +29,7 @@ public class NotifPlugin extends Plugin {
         JSObject r = new JSObject();
         r.put("enabled", NotificationManagerCompat.from(getContext()).areNotificationsEnabled());
         r.put("sdk", Build.VERSION.SDK_INT);
+        r.put("maker", Build.MANUFACTURER == null ? "" : Build.MANUFACTURER);
         return r;
     }
 

@@ -258,6 +258,9 @@ function onBgErr(err) {
 const NOTIF = plug('TrailmarkNotif'), KEY_NASK = 'trailmark.notifAsked';
 const within = (pr, ms) => Promise.race([pr, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), ms))]);
 async function notifStatus() { try { return NOTIF ? await within(NOTIF.status(), 3000) : null } catch (e) { return null } }
+// Honor/Huawei (MagicOS/EMUI): users report the system prompt's Allow button ignoring taps,
+// so on those phones (and Android 12 and older, which have no prompt) go to the settings page.
+const viaSettings = st => !!st && (st.sdk < 33 || /honor|huawei/i.test(st.maker || ''));
 async function notifOn() { const st = await notifStatus(); return !st || st.enabled !== false; }
 async function refreshNotif() { $('notifWarn').hidden = await notifOn(); }
 async function prepNotif() {
@@ -265,7 +268,12 @@ async function prepNotif() {
   if (!st0 || st0.enabled !== false || load(KEY_NASK, false)) return;
   save(KEY_NASK, true);   // only explain + prompt automatically once; after that the warning row offers it
   let st = st0;
-  if (!(st0.sdk < 33)) {   // Android 13+ has a system prompt; older versions only have the settings switch
+  if (viaSettings(st0)) {
+    if (await ask('Turn on the recording notification', 'While Trailmark records with the screen locked, Android shows a notification. On this phone, switch it on in settings: tap Open settings, turn on Allow notifications, then come back.', 'Open settings'))
+      NOTIF.openSettings().catch(() => {});
+    return;
+  }
+  {   // Android 13+ on other phones: the normal system prompt
     if (!await ask('Allow the recording notification', "While Trailmark records with the screen locked, Android shows a notification. Tap Allow on the next screen. If Allow doesn't respond, close any floating bubbles or screen-filter apps and try again.", 'Continue')) return;
     try { st = await within(NOTIF.request(), 60000) } catch (e) { st = await notifStatus(); }
   }
@@ -273,6 +281,7 @@ async function prepNotif() {
     NOTIF.openSettings().catch(() => {});
 }
 $('bNotif').addEventListener('click', async () => {
+  if (viaSettings(await notifStatus())) { NOTIF.openSettings().catch(() => {}); return; }
   let st = null; try { st = await within(NOTIF.request(), 60000) } catch (e) {}
   if (!st || st.enabled === false) NOTIF.openSettings().catch(() => {});   // prompt blocked or denied before: settings page
   refreshNotif();
