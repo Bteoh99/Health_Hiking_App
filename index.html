@@ -46,10 +46,16 @@ button:disabled{opacity:.45}
 label{display:grid;gap:6px;font-size:14px;color:var(--mute);flex:1 1 140px}
 input{font:16px system-ui,sans-serif;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--deep);color:var(--ink);padding:0 12px;width:100%}
 #route{display:block;width:100%;height:180px;background:var(--panel);border-radius:14px;margin-top:4px}
+.warnrow{display:flex;align-items:center;gap:12px;padding:12px max(16px,env(safe-area-inset-left));background:#4a2a1d;color:var(--ink);font-size:14px}
+.warnrow[hidden]{display:none}
+.warnrow span{flex:1}
 .maphead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
 .maphead h2{margin:0}
 #map{position:relative;z-index:0;height:min(62vh,400px);border-radius:14px;overflow:hidden;background:var(--panel)}
 #map .leaflet-control-attribution{font-size:11px}
+#map .me-pulse{animation:mepulse 1.8s ease-out infinite}
+@keyframes mepulse{from{stroke-width:2;stroke-opacity:.9}to{stroke-width:26;stroke-opacity:0}}
+@media (prefers-reduced-motion:reduce){#map .me-pulse{animation:none;stroke-width:8;stroke-opacity:.35}}
 #map .leaflet-control-layers-expanded{font-size:15px;line-height:2}
 .hike{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:14px 0;border-top:1px solid var(--line)}
 .hike h3{margin:0;font-size:16px}
@@ -87,6 +93,7 @@ dialog .row{margin-top:16px}
   <button id="bPause" hidden>Pause</button>
   <button id="bFinish" class="stop" hidden>Finish</button>
 </div>
+<div id="notifWarn" class="warnrow" hidden><span>The recording notification is off, so the phone may stop GPS in your pocket.</span><button class="small" id="bNotif">Turn on</button></div>
 
 <section class="band">
   <div class="maphead"><h2 id="mapTitle">Route map</h2><button class="small" id="bCenter">Center</button></div>
@@ -236,7 +243,7 @@ function onErr(e) {
 const CAP = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 const plug = n => { try { return CAP && window.Capacitor.registerPlugin ? window.Capacitor.registerPlugin(n) : null } catch (e) { return null } };
 const BG = plug('BackgroundGeolocation');
-let bgId = null, bgWant = false;
+let bgId = null, bgWant = false, starting = false;
 function onBgErr(err) {
   if (err && err.code === 'NOT_AUTHORIZED') {
     setGps('off', 'Location blocked');
@@ -246,6 +253,32 @@ function onBgErr(err) {
       .then(y => { if (y) BG.openSettings().catch(() => {}); });
   } else setGps('off', 'No GPS signal');
 }
+// Notification permission: asked when a hike starts (not while the app launches), with an
+// explanation first, then a way into settings if the system prompt didn't work.
+const NOTIF = plug('TrailmarkNotif'), KEY_NASK = 'trailmark.notifAsked';
+const within = (pr, ms) => Promise.race([pr, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), ms))]);
+async function notifStatus() { try { return NOTIF ? await within(NOTIF.status(), 3000) : null } catch (e) { return null } }
+async function notifOn() { const st = await notifStatus(); return !st || st.enabled !== false; }
+async function refreshNotif() { $('notifWarn').hidden = await notifOn(); }
+async function prepNotif() {
+  const st0 = await notifStatus();
+  if (!st0 || st0.enabled !== false || load(KEY_NASK, false)) return;
+  save(KEY_NASK, true);   // only explain + prompt automatically once; after that the warning row offers it
+  let st = st0;
+  if (!(st0.sdk < 33)) {   // Android 13+ has a system prompt; older versions only have the settings switch
+    if (!await ask('Allow the recording notification', "While Trailmark records with the screen locked, Android shows a notification. Tap Allow on the next screen. If Allow doesn't respond, close any floating bubbles or screen-filter apps and try again.", 'Continue')) return;
+    try { st = await within(NOTIF.request(), 60000) } catch (e) { st = await notifStatus(); }
+  }
+  if (st && st.enabled === false && await ask('Notifications are still off', 'Trailmark will still record, but your phone is more likely to stop it in your pocket. Turn on notifications for Trailmark in settings?', 'Open settings'))
+    NOTIF.openSettings().catch(() => {});
+}
+$('bNotif').addEventListener('click', async () => {
+  let st = null; try { st = await within(NOTIF.request(), 60000) } catch (e) {}
+  if (!st || st.enabled === false) NOTIF.openSettings().catch(() => {});   // prompt blocked or denied before: settings page
+  refreshNotif();
+});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshNotif(); });
+
 function startGps() {
   if (BG) {
     bgWant = true;
@@ -285,7 +318,11 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 function elapsed() { return hike ? hike.elapsed + (hike.running ? Date.now() - hike.runFrom : 0) : 0; }
 
-$('bStart').addEventListener('click', () => {
+$('bStart').addEventListener('click', async () => {
+  if (starting) return;
+  starting = true;
+  try { await prepNotif(); } catch (e) {} finally { starting = false; }
+  refreshNotif();
   viewing = null; follow = true; needCenter = true;
   if (!hike) hike = blank();
   if (!hike.start) hike.start = Date.now();
@@ -317,6 +354,7 @@ function ask(t, b, yes) {
   });
 }
 let tt;
+function hideToast() { clearTimeout(tt); $('toast').classList.remove('show'); }
 function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 2600); }
 function setGps(cls, txt) { $('gpsdot').className = 'dot ' + cls; $('gpstxt').textContent = txt; }
 
@@ -375,7 +413,8 @@ function drawRoute(svg, pts) {
 // Leaflet map with two free tile layers. Tiles are kept in the phone's Cache Storage after they
 // are first seen, so areas viewed at the trailhead still show without signal.
 const TILE_CACHE = 'trailmark-tiles-v1', TILE_MAX = 3000, KEY_LAYER = 'trailmark.layer';
-let map = null, mapLine, mapStart, mapEnd, mapMe, mapAcc, mapCount = 0, mapKey, follow = true, viewing = null, trimAt = 0, needCenter = true;
+let locAt = 0, locating = false;
+let map = null, mapLine, mapStart, mapEnd, mapMe, mapPulse, mapAcc, mapCount = 0, mapKey, follow = true, viewing = null, trimAt = 0, needCenter = true;
 function trimTiles() {
   if (Date.now() - trimAt < 60000) return; trimAt = Date.now();
   caches.open(TILE_CACHE).then(c => c.keys().then(k => k.slice(0, Math.max(0, k.length - TILE_MAX)).forEach(r => c.delete(r)))).catch(() => {});
@@ -415,7 +454,8 @@ function initMap() {
     mapStart = L.circleMarker([0, 0], { radius: 8, color: '#123d2c', weight: 3, fillColor: '#6fe39a', fillOpacity: 1 }).bindTooltip('Start');
     mapEnd = L.circleMarker([0, 0], { radius: 8, color: '#123d2c', weight: 3, fillColor: '#ff7a5c', fillOpacity: 1 }).bindTooltip('Finish');
     mapAcc = L.circle([0, 0], { radius: 10, color: '#2f80ed', weight: 1, fillColor: '#2f80ed', fillOpacity: .12, interactive: false });
-    mapMe = L.circleMarker([0, 0], { radius: 8, color: '#fff', weight: 3, fillColor: '#2f80ed', fillOpacity: 1 }).bindTooltip('You');
+    mapPulse = L.circleMarker([0, 0], { radius: 9, color: '#2f80ed', weight: 2, fill: false, interactive: false, className: 'me-pulse' });
+    mapMe = L.circleMarker([0, 0], { radius: 9, color: '#fff', weight: 3, fillColor: '#2f80ed', fillOpacity: 1 }).bindTooltip('You are here');
     const mro = new ResizeObserver(() => map.invalidateSize()); mro.observe($('map'));
     return true;
   } catch (e) { map = null; return false; }
@@ -430,21 +470,51 @@ function updateMap() {
   if (pts.length) mapStart.setLatLng([pts[0].lat, pts[0].lon]).addTo(map); else mapStart.remove();
   const end = pts[pts.length - 1];
   if (viewing && pts.length > 1) mapEnd.setLatLng([end.lat, end.lon]).addTo(map); else mapEnd.remove();
-  const me = !viewing && hike && hike.running && lastFix && lastFix.lat != null ? lastFix : null;
-  if (me) { mapAcc.setLatLng([me.lat, me.lon]).setRadius(me.acc || 10).addTo(map); mapMe.setLatLng([me.lat, me.lon]).addTo(map); }
-  else { mapAcc.remove(); mapMe.remove(); }
+  const me = !viewing && lastFix && lastFix.lat != null && ((hike && hike.running) || Date.now() - locAt < 300000) ? lastFix : null;
+  if (me) { mapAcc.setLatLng([me.lat, me.lon]).setRadius(me.acc || 10).addTo(map); mapPulse.setLatLng([me.lat, me.lon]).addTo(map); mapMe.setLatLng([me.lat, me.lon]).addTo(map).bringToFront(); }
+  else { mapAcc.remove(); mapPulse.remove(); mapMe.remove(); }
   if (refit) {
-    if (pts.length > 1) map.fitBounds(mapLine.getBounds(), { padding: [28, 28], maxZoom: 17 });
-    else if (me) map.setView([me.lat, me.lon], 16);
-    else if (pts.length) map.setView([pts[0].lat, pts[0].lon], 16);
+    if (pts.length > 1) map.fitBounds(mapLine.getBounds(), { padding: [28, 28], maxZoom: 17, animate: false });
+    else if (me) map.setView([me.lat, me.lon], 16, { animate: false });
+    else if (pts.length) map.setView([pts[0].lat, pts[0].lon], 16, { animate: false });
   } else if (follow && me && !map.getBounds().pad(-0.2).contains([me.lat, me.lon])) map.panTo([me.lat, me.lon]);
   if (me && needCenter) { map.setView([me.lat, me.lon], Math.max(map.getZoom(), 16)); needCenter = false; }
   $('mapTitle').textContent = viewing ? 'Route map · ' + new Date(viewing.start).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : 'Route map';
 }
+// One position fix for Center when no hike is recording (GPS is otherwise off then).
+function locateOnce() {
+  if (locating) return;
+  locating = true; toast('Finding your location…');
+  let done = false, id = null, timer = null;
+  const finish = () => { done = true; locating = false; clearTimeout(timer); if (id != null) BG.removeWatcher({ id }).catch(() => {}); };
+  const got = (lat, lon, acc, alt) => {
+    if (done) return; finish(); hideToast();
+    lastFix = { ...(lastFix || {}), lat, lon, acc, alt: alt == null ? null : alt };
+    locAt = Date.now(); needCenter = true; render();
+    setTimeout(render, 300001);   // remove the dot when it expires
+  };
+  const fail = msg => { if (done) return; finish(); toast(msg || 'Could not find your location. Check that location is on.'); };
+  const arm = () => { timer = setTimeout(() => fail('No GPS signal yet. Try again outdoors.'), 30000); };
+  if (BG) {
+    BG.addWatcher({ requestPermissions: true, stale: false }, (loc, err) => {
+      if (err) fail(err.code === 'NOT_AUTHORIZED' ? 'Location is off or blocked for Trailmark.' : null);
+      else if (loc) got(loc.latitude, loc.longitude, loc.accuracy, loc.altitude);
+    }).then(i => { id = i; if (done) BG.removeWatcher({ id: i }).catch(() => {}); else arm(); }, () => fail());   // timer starts after the permission prompt
+  } else if ('geolocation' in navigator) {
+    arm();
+    navigator.geolocation.getCurrentPosition(p => got(p.coords.latitude, p.coords.longitude, p.coords.accuracy, p.coords.altitude),
+      e => fail(e.code === 1 ? 'Location is blocked for this site in your browser settings.' : null), { enableHighAccuracy: true, timeout: 30000, maximumAge: 15000 });
+  } else fail('This device has no GPS.');
+}
 $('bCenter').addEventListener('click', () => {
   if (!map) return;
-  if (viewing && hike) viewing = null;   // back to the hike in progress
-  follow = true; needCenter = true; mapKey = undefined; updateMap();
+  $('map').scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  viewing = null;   // Center always means "show me where I am now"
+  follow = true; needCenter = true; mapKey = undefined;
+  const live = hike && hike.running;
+  updateMap();
+  if (live && !(lastFix && lastFix.lat != null)) toast('Waiting for GPS…');   // centers on the first fix
+  else if (!live) locateOnce();
 });
 
 // ---------- render ----------
@@ -507,7 +577,7 @@ async function exportGpx(h) {
 // ---------- boot ----------
 if (!initMap()) { $('map').hidden = true; $('routeBox').hidden = false; $('bCenter').hidden = true; $('mapNote').hidden = true; $('mapTitle').textContent = 'Route outline'; }
 if (hike && hike.running) { startGps(); keepAwake(); breakTrack(); toast('Hike resumed after reopening'); }
-render(); renderHist();
+render(); renderHist(); refreshNotif();
 setInterval(() => { if (hike && hike.running) $('clock').textContent = hms(elapsed()); }, 1000);
 const ro = new ResizeObserver(() => render()); ro.observe($('profile'));
 if (BG) $('gpsNote').textContent = 'You can lock the screen: Trailmark keeps recording in the background and shows a notification while it does. On Honor phones, set Settings > Battery > App launch > Trailmark to "Manage manually" with everything on, so the phone never stops it.';

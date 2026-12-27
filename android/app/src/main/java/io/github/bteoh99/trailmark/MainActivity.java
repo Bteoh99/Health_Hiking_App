@@ -1,26 +1,17 @@
 package io.github.bteoh99.trailmark;
 
-import android.Manifest;
-import android.content.pm.PackageManager;
-import android.os.Build;
 import android.os.Bundle;
 import androidx.activity.EdgeToEdge;
-import androidx.core.app.ActivityCompat;
-import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // The notification permission is now requested from the page when a hike starts
+        // (see NotifPlugin), instead of here while the app is still launching.
+        registerPlugin(NotifPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
-        // Android 13+: the "recording your hike" notification needs permission. Without the
-        // notification, Android may stop background GPS when the screen is locked.
-        if (Build.VERSION.SDK_INT >= 33
-                && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                    != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, new String[] { Manifest.permission.POST_NOTIFICATIONS }, 1001);
-        }
     }
 }
