@@ -8,6 +8,7 @@ on:
       - 'sw.js'
       - 'manifest.webmanifest'
       - 'icon-*.png'
+      - 'vendor/**'
       - 'android/**'
       - 'package.json'
       - 'package-lock.json'

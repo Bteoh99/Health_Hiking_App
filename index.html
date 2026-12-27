@@ -9,6 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <style>
@@ -45,6 +46,11 @@ button:disabled{opacity:.45}
 label{display:grid;gap:6px;font-size:14px;color:var(--mute);flex:1 1 140px}
 input{font:16px system-ui,sans-serif;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--deep);color:var(--ink);padding:0 12px;width:100%}
 #route{display:block;width:100%;height:180px;background:var(--panel);border-radius:14px;margin-top:4px}
+.maphead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.maphead h2{margin:0}
+#map{position:relative;z-index:0;height:min(62vh,400px);border-radius:14px;overflow:hidden;background:var(--panel)}
+#map .leaflet-control-attribution{font-size:11px}
+#map .leaflet-control-layers-expanded{font-size:15px;line-height:2}
 .hike{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:14px 0;border-top:1px solid var(--line)}
 .hike h3{margin:0;font-size:16px}
 .hike p{margin:0;color:var(--mute);font-size:14px;grid-column:1}
@@ -83,8 +89,10 @@ dialog .row{margin-top:16px}
 </div>
 
 <section class="band">
-  <h2>Route outline</h2>
-  <svg id="route" role="img" aria-label="Shape of the route walked"></svg>
+  <div class="maphead"><h2 id="mapTitle">Route map</h2><button class="small" id="bCenter">Center</button></div>
+  <div id="map" role="region" aria-label="Map of the route"></div>
+  <div id="routeBox" hidden><svg id="route" role="img" aria-label="Shape of the route walked"></svg></div>
+  <p class="note" id="mapNote">The map needs internet, but map areas you've already looked at are kept on this phone, so open the map at the trailhead while you still have signal. Your route is recorded either way.</p>
   <p class="note" id="gpsNote">Keep the app open with the screen on while hiking: most phones stop GPS for web apps once the screen locks. Trailmark keeps the screen awake while recording.</p>
 </section>
 
@@ -106,6 +114,7 @@ dialog .row{margin-top:16px}
 <dialog id="dlg"><h2 id="dlgT"></h2><p id="dlgB"></p><div class="row"><button id="dlgNo">Cancel</button><button id="dlgYes" class="stop">OK</button></div></dialog>
 <div id="toast" role="status"></div>
 
+<script src="vendor/leaflet/leaflet.js"></script>
 <script>
 // Android app only: load Capacitor's plugin bridge (the web version never has window.androidBridge)
 if (window.androidBridge || (window.Capacitor && window.Capacitor.isNativePlatform)) document.write('<script src="capacitor.js"><\/script>');
@@ -176,7 +185,7 @@ function breakTrack() { hike.last = null; hike.sPos = null; hike.sAlt = null; hi
 
 function onFix(p) {
   const c = p.coords;
-  lastFix = { acc: c.accuracy, alt: c.altitude };
+  lastFix = { acc: c.accuracy, alt: c.altitude, lat: c.latitude, lon: c.longitude };
   setGps(c.accuracy <= MAX_ACC ? 'on' : 'warn', c.accuracy <= MAX_ACC ? `GPS ±${Math.round(c.accuracy)} m` : `Weak GPS ±${Math.round(c.accuracy)} m`);
   if (!hike || !hike.running || !(c.accuracy <= MAX_ACC) || !isFinite(c.latitude) || !isFinite(c.longitude)) { render(); return; }
   const alt = c.altitude != null && isFinite(c.altitude) ? c.altitude : null;
@@ -277,6 +286,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 function elapsed() { return hike ? hike.elapsed + (hike.running ? Date.now() - hike.runFrom : 0) : 0; }
 
 $('bStart').addEventListener('click', () => {
+  viewing = null; follow = true; needCenter = true;
   if (!hike) hike = blank();
   if (!hike.start) hike.start = Date.now();
   hike.running = true; hike.runFrom = Date.now();
@@ -291,7 +301,7 @@ $('bFinish').addEventListener('click', async () => {
   if (!await ask('Finish this hike?', 'It will be saved to your past hikes.', 'Finish')) return;
   hike.elapsed = elapsed(); hike.running = false; hike.end = Date.now();
   const { ref, sAlt, last, runFrom, running, sPos, rd, ...keep } = hike;
-  if (keep.pts.length) { hist.unshift(keep); save(KEY_HIST, hist); toast('Hike saved'); } else toast('Nothing recorded, hike discarded');
+  if (keep.pts.length) { hist.unshift(keep); save(KEY_HIST, hist); viewing = keep; toast('Hike saved'); } else toast('Nothing recorded, hike discarded');
   hike = null; try { localStorage.removeItem(KEY_CUR) } catch (e) {}
   stopGps(); letSleep(); render(); renderHist();
 });
@@ -361,6 +371,82 @@ function drawRoute(svg, pts) {
     <circle cx="${e[0]}" cy="${e[1]}" r="6" fill="#ffb238"/>`;
 }
 
+// ---------- map ----------
+// Leaflet map with two free tile layers. Tiles are kept in the phone's Cache Storage after they
+// are first seen, so areas viewed at the trailhead still show without signal.
+const TILE_CACHE = 'trailmark-tiles-v1', TILE_MAX = 3000, KEY_LAYER = 'trailmark.layer';
+let map = null, mapLine, mapStart, mapEnd, mapMe, mapAcc, mapCount = 0, mapKey, follow = true, viewing = null, trimAt = 0, needCenter = true;
+function trimTiles() {
+  if (Date.now() - trimAt < 60000) return; trimAt = Date.now();
+  caches.open(TILE_CACHE).then(c => c.keys().then(k => k.slice(0, Math.max(0, k.length - TILE_MAX)).forEach(r => c.delete(r)))).catch(() => {});
+}
+function initMap() {
+  if (!window.L) return false;
+  try {
+    const Cached = L.TileLayer.extend({
+      createTile(coords, done) {
+        const img = document.createElement('img'), url = this.getTileUrl(coords);
+        img.alt = ''; img.setAttribute('role', 'presentation');
+        const plain = () => { img.onload = () => done(null, img); img.onerror = e => done(e, img); img.src = url; };
+        if (!window.caches) { plain(); return img; }
+        caches.open(TILE_CACHE)
+          .then(c => c.match(url).then(hit => hit || fetch(url, { mode: 'cors', credentials: 'omit' }).then(r => {
+            if (!r.ok) throw new Error('tile ' + r.status);
+            c.put(url, r.clone()).then(trimTiles, () => {});
+            return r;
+          })))
+          .then(r => r.blob())
+          .then(b => { const u = URL.createObjectURL(b); img.onload = () => { URL.revokeObjectURL(u); done(null, img); }; img.onerror = e => { URL.revokeObjectURL(u); done(e, img); }; img.src = u; })
+          .catch(plain);   // no CORS or no cache: load the tile the ordinary way
+        return img;
+      }
+    });
+    const osm = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+    const layers = {
+      'Topo (trails)': new Cached('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { subdomains: 'abc', maxNativeZoom: 17, maxZoom: 19, attribution: `Map data ${osm}, SRTM · Style &copy; <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)` }),
+      'Street': new Cached('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: osm })
+    };
+    map = L.map('map', { zoomControl: true }).setView([20, 100], 3);
+    (layers[load(KEY_LAYER, '')] || layers['Topo (trails)']).addTo(map);
+    L.control.layers(layers, null, { position: 'topright' }).addTo(map);
+    map.on('baselayerchange', e => save(KEY_LAYER, e.name));
+    map.on('dragstart', () => { follow = false; });
+    mapLine = L.polyline([], { color: '#ff7a1a', weight: 5, opacity: .95, lineJoin: 'round' }).addTo(map);
+    mapStart = L.circleMarker([0, 0], { radius: 8, color: '#123d2c', weight: 3, fillColor: '#6fe39a', fillOpacity: 1 }).bindTooltip('Start');
+    mapEnd = L.circleMarker([0, 0], { radius: 8, color: '#123d2c', weight: 3, fillColor: '#ff7a5c', fillOpacity: 1 }).bindTooltip('Finish');
+    mapAcc = L.circle([0, 0], { radius: 10, color: '#2f80ed', weight: 1, fillColor: '#2f80ed', fillOpacity: .12, interactive: false });
+    mapMe = L.circleMarker([0, 0], { radius: 8, color: '#fff', weight: 3, fillColor: '#2f80ed', fillOpacity: 1 }).bindTooltip('You');
+    const mro = new ResizeObserver(() => map.invalidateSize()); mro.observe($('map'));
+    return true;
+  } catch (e) { map = null; return false; }
+}
+function updateMap() {
+  const shown = viewing || hike, pts = shown ? shown.pts : [];
+  const key = shown ? shown.id : null;
+  let refit = false;
+  if (key !== mapKey || pts.length < mapCount) {
+    mapLine.setLatLngs(pts.map(p => [p.lat, p.lon])); mapCount = pts.length; mapKey = key; refit = true;
+  } else for (; mapCount < pts.length; mapCount++) mapLine.addLatLng([pts[mapCount].lat, pts[mapCount].lon]);
+  if (pts.length) mapStart.setLatLng([pts[0].lat, pts[0].lon]).addTo(map); else mapStart.remove();
+  const end = pts[pts.length - 1];
+  if (viewing && pts.length > 1) mapEnd.setLatLng([end.lat, end.lon]).addTo(map); else mapEnd.remove();
+  const me = !viewing && hike && hike.running && lastFix && lastFix.lat != null ? lastFix : null;
+  if (me) { mapAcc.setLatLng([me.lat, me.lon]).setRadius(me.acc || 10).addTo(map); mapMe.setLatLng([me.lat, me.lon]).addTo(map); }
+  else { mapAcc.remove(); mapMe.remove(); }
+  if (refit) {
+    if (pts.length > 1) map.fitBounds(mapLine.getBounds(), { padding: [28, 28], maxZoom: 17 });
+    else if (me) map.setView([me.lat, me.lon], 16);
+    else if (pts.length) map.setView([pts[0].lat, pts[0].lon], 16);
+  } else if (follow && me && !map.getBounds().pad(-0.2).contains([me.lat, me.lon])) map.panTo([me.lat, me.lon]);
+  if (me && needCenter) { map.setView([me.lat, me.lon], Math.max(map.getZoom(), 16)); needCenter = false; }
+  $('mapTitle').textContent = viewing ? 'Route map · ' + new Date(viewing.start).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : 'Route map';
+}
+$('bCenter').addEventListener('click', () => {
+  if (!map) return;
+  if (viewing && hike) viewing = null;   // back to the hike in progress
+  follow = true; needCenter = true; mapKey = undefined; updateMap();
+});
+
 // ---------- render ----------
 function render() {
   const h = hike || blank(), t = elapsed();
@@ -379,7 +465,7 @@ function render() {
   $('bPause').hidden = !(hike && hike.running);
   $('bFinish').hidden = !hike;
   drawProfile($('profile'), h.pts);
-  drawRoute($('route'), h.pts);
+  if (map) updateMap(); else drawRoute($('route'), h.pts);
 }
 function renderHist() {
   const el = $('history');
@@ -388,15 +474,20 @@ function renderHist() {
     const d = new Date(h.start);
     return `<div class="hike"><h3>${esc(d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))} · ${esc(d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))}</h3>
       <p>${km(h.dist)} km · ↑${Math.round(h.gain)} m ↓${Math.round(h.loss)} m · ${Math.round(h.kcal)} kcal · ${hms(h.elapsed)}</p>
-      <div class="acts"><button class="small" data-gpx="${i}">GPX</button><button class="small" data-del="${i}" aria-label="Delete hike">Delete</button></div></div>`;
+      <div class="acts"><button class="small" data-map="${i}">Map</button><button class="small" data-gpx="${i}">GPX</button><button class="small" data-del="${i}" aria-label="Delete hike">Delete</button></div></div>`;
   }).join('');
 }
 $('history').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.del != null) {
     if (!await ask('Delete this hike?', 'This cannot be undone.', 'Delete')) return;
-    hist.splice(+b.dataset.del, 1); save(KEY_HIST, hist); renderHist();
+    if (viewing === hist[+b.dataset.del]) viewing = null;
+    hist.splice(+b.dataset.del, 1); save(KEY_HIST, hist); renderHist(); render();
   } else if (b.dataset.gpx != null) exportGpx(hist[+b.dataset.gpx]);
+  else if (b.dataset.map != null) {
+    viewing = hist[+b.dataset.map]; follow = false; mapKey = undefined; render();
+    $('mapTitle').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  }
 });
 async function exportGpx(h) {
   const pts = h.pts.map(p => `<trkpt lat="${p.lat}" lon="${p.lon}">${p.alt != null ? `<ele>${p.alt}</ele>` : ''}<time>${new Date(p.t).toISOString()}</time></trkpt>`).join('\n');
@@ -414,6 +505,7 @@ async function exportGpx(h) {
 }
 
 // ---------- boot ----------
+if (!initMap()) { $('map').hidden = true; $('routeBox').hidden = false; $('bCenter').hidden = true; $('mapNote').hidden = true; $('mapTitle').textContent = 'Route outline'; }
 if (hike && hike.running) { startGps(); keepAwake(); breakTrack(); toast('Hike resumed after reopening'); }
 render(); renderHist();
 setInterval(() => { if (hike && hike.running) $('clock').textContent = hms(elapsed()); }, 1000);

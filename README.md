@@ -5,7 +5,9 @@ A small installable web app (PWA) for tracking hikes on your phone.
 - **Distance** from GPS, with filtering for jitter and bad fixes
 - **Elevation**: current altitude, total gain and loss, highest point, live elevation profile
 - **Estimated calories** from body weight + backpack weight, walking speed and slope (ACSM walking equation)
-- Time, average pace, route outline, pause / resume
+- **Route map** (Leaflet) with Topo (trails & contours, OpenTopoMap) and Street (OpenStreetMap) layers,
+  live position and a Map button for past hikes. Map tiles you've viewed are kept on the phone for use without signal
+- Time, average pace, pause / resume
 - Past hikes saved on the phone, exportable as GPX
 - Works offline once installed; keeps the screen awake while recording
 
@@ -51,6 +53,7 @@ https://bteoh99.github.io/Health_Hiking_App/docs/data-flow.html.
 | `android/`, `capacitor.config.json`, `package.json` | Android app (Capacitor) with the background GPS plugin |
 | `scripts/copy-web.js` | Copies the web app into `www/` for the Android build |
 | `.github/workflows/android.yml` | Builds the APK and publishes it as a release |
+| `vendor/leaflet/` | Leaflet 1.9.4 map library (BSD-2-Clause), bundled so it works offline |
 | `docs/data-flow.html` | Block diagram of how GPS data becomes distance, elevation and calories |
 
 ## Run locally
