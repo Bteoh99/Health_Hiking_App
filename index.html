@@ -85,7 +85,7 @@ dialog .row{margin-top:16px}
 <section class="band">
   <h2>Route outline</h2>
   <svg id="route" role="img" aria-label="Shape of the route walked"></svg>
-  <p class="note">Keep the app open with the screen on while hiking: most phones stop GPS for web apps once the screen locks. Trailmark keeps the screen awake while recording.</p>
+  <p class="note" id="gpsNote">Keep the app open with the screen on while hiking: most phones stop GPS for web apps once the screen locks. Trailmark keeps the screen awake while recording.</p>
 </section>
 
 <section class="band">
@@ -106,6 +106,10 @@ dialog .row{margin-top:16px}
 <dialog id="dlg"><h2 id="dlgT"></h2><p id="dlgB"></p><div class="row"><button id="dlgNo">Cancel</button><button id="dlgYes" class="stop">OK</button></div></dialog>
 <div id="toast" role="status"></div>
 
+<script>
+// Android app only: load Capacitor's plugin bridge (the web version never has window.androidBridge)
+if (window.androidBridge || (window.Capacitor && window.Capacitor.isNativePlatform)) document.write('<script src="capacitor.js"><\/script>');
+</script>
 <script>
 {
 const $ = id => document.getElementById(id);
@@ -218,13 +222,53 @@ function onErr(e) {
 }
 
 // ---------- recording ----------
+// In the Android app, GPS runs in a native foreground service (with a notification), so recording
+// continues while the screen is locked. In the browser, Chrome pauses GPS when the screen locks.
+const CAP = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+const plug = n => { try { return CAP && window.Capacitor.registerPlugin ? window.Capacitor.registerPlugin(n) : null } catch (e) { return null } };
+const BG = plug('BackgroundGeolocation');
+let bgId = null, bgWant = false;
+function onBgErr(err) {
+  if (err && err.code === 'NOT_AUTHORIZED') {
+    setGps('off', 'Location blocked');
+    if (bgId != null && bgId !== 'pending') BG.removeWatcher({ id: bgId }).catch(() => {});
+    bgId = null;
+    ask('Location permission needed', 'Trailmark needs location access to record your hike. In settings, choose Location > "Allow only while using the app" with precise location on. Open settings now?', 'Open settings')
+      .then(y => { if (y) BG.openSettings().catch(() => {}); });
+  } else setGps('off', 'No GPS signal');
+}
 function startGps() {
+  if (BG) {
+    bgWant = true;
+    if (bgId != null) return;   // already running or starting
+    bgId = 'pending';
+    setGps('warn', 'Finding GPS…');
+    BG.addWatcher({
+      backgroundTitle: 'Trailmark is recording your hike',
+      backgroundMessage: 'GPS stays on while the screen is locked. Open Trailmark to pause or finish.',
+      requestPermissions: true, stale: false, distanceFilter: 0
+    }, (loc, err) => {
+      if (err) { onBgErr(err); return; }
+      if (loc) onFix({ coords: { latitude: loc.latitude, longitude: loc.longitude, altitude: loc.altitude, accuracy: loc.accuracy }, timestamp: loc.time || Date.now() });
+    }).then(id => {
+      if (bgWant && bgId === 'pending') bgId = id;
+      else { BG.removeWatcher({ id }).catch(() => {}); if (bgId === 'pending') bgId = null; }
+    }, e => { bgId = null; onBgErr(e); });
+    return;
+  }
   if (!('geolocation' in navigator)) { setGps('off', 'No GPS on this device'); return; }
   if (watchId == null) watchId = navigator.geolocation.watchPosition(onFix, onErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
   setGps('warn', 'Finding GPS…');
 }
-function stopGps() { if (watchId != null) navigator.geolocation.clearWatch(watchId); watchId = null; setGps('', 'GPS idle'); }
+function stopGps() {
+  if (BG) {
+    bgWant = false;
+    if (bgId != null && bgId !== 'pending') { BG.removeWatcher({ id: bgId }).catch(() => {}); bgId = null; }
+  } else if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  watchId = null; setGps('', 'GPS idle');
+}
 async function keepAwake() {
+  if (BG) return;   // Android app: background GPS works with the screen off, so let it lock and save battery
   try { if ('wakeLock' in navigator && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null }); } } catch (e) {}
 }
 function letSleep() { try { wake && wake.release() } catch (e) {} wake = null; }
@@ -354,9 +398,16 @@ $('history').addEventListener('click', async e => {
     hist.splice(+b.dataset.del, 1); save(KEY_HIST, hist); renderHist();
   } else if (b.dataset.gpx != null) exportGpx(hist[+b.dataset.gpx]);
 });
-function exportGpx(h) {
+async function exportGpx(h) {
   const pts = h.pts.map(p => `<trkpt lat="${p.lat}" lon="${p.lon}">${p.alt != null ? `<ele>${p.alt}</ele>` : ''}<time>${new Date(p.t).toISOString()}</time></trkpt>`).join('\n');
   const gpx = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Trailmark" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>Hike ${esc(new Date(h.start).toLocaleString())}</name><trkseg>\n${pts}\n</trkseg></trk></gpx>`;
+  if (CAP) {   // Android app: a WebView can't download, so save the file and open the share sheet
+    try {
+      const r = await plug('Filesystem').writeFile({ path: `hike-${h.id}.gpx`, data: gpx, directory: 'CACHE', encoding: 'utf8' });
+      await plug('Share').share({ title: 'Trailmark hike', files: [r.uri] });
+    } catch (e) { if (!/cancel/i.test((e && e.message) || '')) toast('Could not share the GPX file'); }
+    return;
+  }
   const url = URL.createObjectURL(new Blob([gpx], { type: 'application/gpx+xml' }));
   const a = document.createElement('a'); a.href = url; a.download = `hike-${h.id}.gpx`; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
@@ -367,7 +418,8 @@ if (hike && hike.running) { startGps(); keepAwake(); breakTrack(); toast('Hike r
 render(); renderHist();
 setInterval(() => { if (hike && hike.running) $('clock').textContent = hms(elapsed()); }, 1000);
 const ro = new ResizeObserver(() => render()); ro.observe($('profile'));
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if (BG) $('gpsNote').textContent = 'You can lock the screen: Trailmark keeps recording in the background and shows a notification while it does. On Honor phones, set Settings > Battery > App launch > Trailmark to "Manage manually" with everything on, so the phone never stops it.';
+if (!CAP && 'serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__trailmark = { kcalFor, hav };
 }
 </script>

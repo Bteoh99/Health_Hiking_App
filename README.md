@@ -11,7 +11,22 @@ A small installable web app (PWA) for tracking hikes on your phone.
 
 No server and no account: all data stays in the phone's browser storage.
 
-## Install on your phone
+## Android app (keeps GPS on with the screen locked)
+
+Web apps lose GPS when the phone's screen locks. The Android app records in the background
+instead, showing a "Trailmark is recording your hike" notification while it does.
+
+1. On your phone, open the latest release: https://github.com/Bteoh99/Health_Hiking_App/releases/latest
+2. Tap **Trailmark.apk** to download it, then open it and allow your browser to install apps.
+3. Open Trailmark, allow **notifications** and **location** (while using the app, precise).
+4. Honor / Huawei: Settings → Battery → App launch → Trailmark → **Manage manually**, all switches on.
+
+New versions are built automatically by GitHub Actions on every push to `main` and install over the
+old one, keeping your saved hikes. Needs Google Play services on the phone (for location).
+
+Hikes saved in the web version stay in the web version; the two don't share storage.
+
+## Install the web version on your phone
 
 1. Open the app's GitHub Pages link in Chrome (Android) or Safari (iPhone).
 2. Android: menu ⋮ → **Add to Home screen** / **Install app**.
@@ -33,6 +48,9 @@ https://bteoh99.github.io/Health_Hiking_App/docs/data-flow.html.
 | `sw.js` | Service worker that caches the app for offline use |
 | `manifest.webmanifest` | App name, colours and icons for installing |
 | `icon-*.png` | App icons |
+| `android/`, `capacitor.config.json`, `package.json` | Android app (Capacitor) with the background GPS plugin |
+| `scripts/copy-web.js` | Copies the web app into `www/` for the Android build |
+| `.github/workflows/android.yml` | Builds the APK and publishes it as a release |
 | `docs/data-flow.html` | Block diagram of how GPS data becomes distance, elevation and calories |
 
 ## Run locally

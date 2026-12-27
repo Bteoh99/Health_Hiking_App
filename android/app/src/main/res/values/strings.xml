@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Trailmark</string>
+    <string name="title_activity_main">Trailmark</string>
+    <string name="package_name">io.github.bteoh99.trailmark</string>
+    <string name="custom_url_scheme">io.github.bteoh99.trailmark</string>
+    <string name="capacitor_background_geolocation_notification_channel_name">Hike recording</string>
+    <string name="capacitor_background_geolocation_notification_icon">drawable/ic_tracking</string>
+    <string name="capacitor_background_geolocation_notification_color">#FFB238</string>
+</resources>

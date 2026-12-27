@@ -158,7 +158,7 @@ li span{color:var(--ink)}
 <div class="wrap">
   <h2>What each step does</h2>
   <ol>
-    <li><b>Phone GPS</b><span>Chrome hands the app a reading about once a second: where you are, your altitude, how sure the phone is (accuracy in metres) and the time.</span></li>
+    <li><b>Phone GPS</b><span>Chrome (web version) or the background location service (Android app, keeps going with the screen locked) hands the app a reading about once a second: where you are, your altitude, how sure the phone is (accuracy in metres) and the time.</span></li>
     <li><b>Accuracy check</b><span>Readings the phone itself rates worse than 35 m (under thick tree cover, in a valley) are thrown away.</span></li>
     <li><b>Speed check</b><span>A reading that would mean you moved faster than 29 km/h is a GPS glitch on foot, so it's thrown away.</span></li>
     <li><b>Smooth</b><span>Each new reading only pulls the track 40% of the way (altitude 30%), which irons out the few metres GPS wobbles by. Pause or resume restarts the smoothing so nothing is counted across a break.</span></li>
