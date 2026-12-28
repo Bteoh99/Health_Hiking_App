@@ -42,6 +42,34 @@ Keep the app open with the screen on while hiking: phones pause GPS for web apps
 See the block diagram in [`docs/data-flow.html`](docs/data-flow.html). It's also online at
 https://bteoh99.github.io/Health_Hiking_App/docs/data-flow.html.
 
+## Elevation gain and loss formula
+
+All heights are the phone's GPS altitude in metres. Symbols: `A_raw` = altitude from one GPS reading,
+`A` = smoothed altitude, `R` = reference level (the last height that was counted), `STEP` = 4 m.
+
+1. **Filter readings.** Ignore a reading if its horizontal accuracy is worse than 35 m, or if it would
+   mean moving faster than 8 m/s (29 km/h) beyond its accuracy. Readings with no altitude are skipped for elevation.
+2. **Smooth the altitude** (exponential moving average, weight 0.3):
+   `A = A_raw` for the first reading, then `A = A + 0.3 × (A_raw − A)`.
+3. **Start.** `R = A_start = A` at the first altitude reading.
+4. **Count in 4 m steps.** Each time you've moved at least `max(5 m, 0.6 × accuracy)`:
+   `D = A − R`
+   - if `D ≥ +4`: `Gain = Gain + D`, then `R = A`
+   - if `D ≤ −4`: `Loss = Loss + |D|`, then `R = A`
+   - otherwise nothing is counted yet (GPS altitude noise is usually smaller than 4 m)
+5. **Pause / resume / reopening the app** keep `A` and `R`, so height changed during a break is counted
+   when recording continues.
+6. **Finish.** The leftover `D = A − R` (less than 4 m) is added to Gain (if positive) or Loss (if negative),
+   and `A_end = A`. This guarantees `A_start + Gain − Loss = A_end`.
+7. **Highest point** = largest `A`; the altitude shown on screen is `A` too.
+
+While recording, `A_start + Gain − Loss` can differ from the altitude shown by less than 4 m (a climb
+not yet counted). Because `A` is smoothed, it trails a fast climb or descent by a few metres
+(about `rate per reading × 0.7 / 0.3`).
+
+Android reports altitude above the WGS84 ellipsoid rather than sea level, so the altitude shown can be
+offset from a map's height by a fixed amount for your area. The offset cancels out in gain and loss.
+
 ## Files
 
 | File | Purpose |

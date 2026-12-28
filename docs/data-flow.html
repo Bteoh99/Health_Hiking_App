@@ -74,7 +74,7 @@ li span{color:var(--ink)}
     <text x="260" y="306" font-size="13" fill="#b9c7b8">position 40% · altitude 30%</text>
     <rect x="10" y="265" width="110" height="50" rx="10" fill="none" stroke="#3f7a5f"/>
     <text x="65" y="286" font-size="13">Pause / resume</text>
-    <text x="65" y="303" font-size="12" fill="#b9c7b8">resets smoothing</text>
+    <text x="65" y="303" font-size="12" fill="#b9c7b8">resets position</text>
     <line x1="120" y1="290" x2="138" y2="290" stroke="currentColor" stroke-width="1.5" marker-end="url(#ar)"/>
         <line x1="260" y1="320" x2="260" y2="348" stroke="currentColor" stroke-width="1.5" marker-end="url(#ar)"/>
 
@@ -161,10 +161,10 @@ li span{color:var(--ink)}
     <li><b>Phone GPS</b><span>Chrome (web version) or the background location service (Android app, keeps going with the screen locked) hands the app a reading about once a second: where you are, your altitude, how sure the phone is (accuracy in metres) and the time.</span></li>
     <li><b>Accuracy check</b><span>Readings the phone itself rates worse than 35 m (under thick tree cover, in a valley) are thrown away.</span></li>
     <li><b>Speed check</b><span>A reading that would mean you moved faster than 29 km/h is a GPS glitch on foot, so it's thrown away.</span></li>
-    <li><b>Smooth</b><span>Each new reading only pulls the track 40% of the way (altitude 30%), which irons out the few metres GPS wobbles by. Pause or resume restarts the smoothing so nothing is counted across a break.</span></li>
+    <li><b>Smooth</b><span>Each new reading only pulls the track 40% of the way (altitude 30%), which irons out the few metres GPS wobbles by. Pause or resume restarts the position smoothing so no straight line is drawn across a break; altitude carries on, so height changed during a break is still counted.</span></li>
     <li><b>Movement check</b><span>If you've moved less than 5 m (more when accuracy is poor), you're treated as standing still and the app waits for the next reading, so resting doesn't add fake distance.</span></li>
     <li><b>Distance</b><span>The step from the last counted point to this one is measured over the Earth's curve and added to the total.</span></li>
-    <li><b>Elevation</b><span>Height changes only count once they reach 4 m, so altitude noise isn't counted as climbing. They add to gain or loss and update the highest point.</span></li>
+    <li><b>Elevation</b><span>Height changes only count once they reach 4 m, so altitude noise isn't counted as climbing. They add to gain or loss and update the highest point. At Finish the last few metres below 4 m are counted too, so start altitude + gain − loss = finish altitude.</span></li>
     <li><b>Calories</b><span>Your speed and the slope of the climb go into the ACSM walking equation, multiplied by your body weight plus backpack.</span></li>
     <li><b>Hike record</b><span>The point and new totals are saved to the phone's storage after every step, so closing the app mid-hike loses nothing. The screen redraws, and the timer updates time and pace every second.</span></li>
     <li><b>Finish</b><span>The hike moves to Past hikes on the phone, where you can export it as a GPX file for other apps or maps.</span></li>

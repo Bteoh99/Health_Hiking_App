@@ -135,14 +135,14 @@ const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catc
 
 // ---------- state ----------
 const blank = () => ({ id: Date.now(), start: null, elapsed: 0, runFrom: null, running: false,
-  pts: [], dist: 0, gain: 0, loss: 0, kcal: 0, high: null, low: null, ref: null, sAlt: null, last: null, sPos: null, rd: 0 });
+  pts: [], dist: 0, gain: 0, loss: 0, kcal: 0, high: null, low: null, ref: null, sAlt: null, last: null, sPos: null, rd: 0, startAlt: null, endAlt: null });
 // repair anything odd in storage so a corrupted value can never break the page
 const fin = (v, d) => (v != null && v !== '' && isFinite(v)) ? +v : d;
 function fixHike(h) {
   if (!h || typeof h !== 'object' || Array.isArray(h) || !Array.isArray(h.pts)) return null;
   h.pts = h.pts.filter(p => p && isFinite(p.lat) && isFinite(p.lon) && isFinite(p.t) && p.lat !== null && p.lon !== null && p.t !== null);
   for (const k of ['elapsed', 'dist', 'gain', 'loss', 'kcal']) h[k] = fin(h[k], 0);
-  for (const k of ['high', 'low', 'ref', 'sAlt', 'start']) h[k] = fin(h[k], null);
+  for (const k of ['high', 'low', 'ref', 'sAlt', 'start', 'startAlt', 'endAlt']) h[k] = fin(h[k], null);
   if (!h.id) h.id = Date.now();
   if (h.running && h.runFrom == null || h.runFrom != null && !isFinite(h.runFrom)) h.runFrom = Date.now();
   if (h.last && !(isFinite(h.last.lat) && isFinite(h.last.lon) && isFinite(h.last.t))) h.last = null;
@@ -188,7 +188,10 @@ function kcalFor(distM, dtMin, climbM, runM) {
 }
 
 // forget smoothing state so nothing is counted across a pause / app restart
-function breakTrack() { hike.last = null; hike.sPos = null; hike.sAlt = null; hike.ref = null; hike.rd = 0; }
+// Position smoothing restarts after a pause / app restart (no straight line across the break), but the
+// altitude reference and smoothed altitude carry on, so a height change during the break is still
+// counted and start altitude + gain − loss keeps matching the altitude shown.
+function breakTrack() { hike.last = null; hike.sPos = null; hike.rd = 0; }
 
 function onFix(p) {
   const c = p.coords;
@@ -205,6 +208,7 @@ function onFix(p) {
   if (alt != null) {
     hike.sAlt = hike.sAlt == null ? alt : hike.sAlt + 0.3 * (alt - hike.sAlt);   // smooth altitude
     if (hike.ref == null) hike.ref = hike.sAlt;   // count climb from the first altitude reading
+    if (hike.startAlt == null) hike.startAlt = hike.sAlt;
   }
   const q = { lat: hike.sPos.lat, lon: hike.sPos.lon, alt, t: pt.t, acc: pt.acc };
   const L = hike.last;
@@ -346,6 +350,11 @@ $('bPause').addEventListener('click', () => {
 $('bFinish').addEventListener('click', async () => {
   if (!await ask('Finish this hike?', 'It will be saved to your past hikes.', 'Finish')) return;
   hike.elapsed = elapsed(); hike.running = false; hike.end = Date.now();
+  if (hike.sAlt != null && hike.ref != null) {   // count the leftover (< 4 m) so start + gain − loss = end
+    const d = hike.sAlt - hike.ref;
+    if (d > 0) hike.gain += d; else hike.loss -= d;
+    hike.ref = hike.sAlt; hike.endAlt = hike.sAlt;
+  }
   const { ref, sAlt, last, runFrom, running, sPos, rd, ...keep } = hike;
   if (keep.pts.length) { hist.unshift(keep); save(KEY_HIST, hist); viewing = keep; toast('Hike saved'); } else toast('Nothing recorded, hike discarded');
   hike = null; try { localStorage.removeItem(KEY_CUR) } catch (e) {}
@@ -531,8 +540,11 @@ function render() {
   const h = hike || blank(), t = elapsed();
   $('clock').textContent = hms(t);
   $('phase').textContent = !hike ? 'Ready when you are' : hike.running ? 'Recording hike' : 'Paused';
-  const alt = h.sAlt != null ? h.sAlt : lastFix && lastFix.alt;
-  $('altnow').textContent = alt != null ? `Altitude ${Math.round(alt)} m` : (lastFix ? 'Altitude not reported by this phone yet' : 'Altitude —');
+  const fresh = Date.now() - locAt < 300000;   // a Center lookup in the last 5 minutes
+  const alt = hike ? h.sAlt : (fresh && lastFix ? lastFix.alt : null);
+  const a0 = h.startAlt != null ? h.startAlt : (h.pts.find(q => q.alt != null) || {}).alt;
+  $('altnow').textContent = alt != null ? `Altitude ${Math.round(alt)} m` + (hike && a0 != null ? ` · started at ${Math.round(a0)} m` : '')
+    : (hike && lastFix ? 'Altitude not reported by this phone yet' : 'Altitude —');
   $('sDist').innerHTML = unit(km(h.dist), 'km');
   $('sGain').innerHTML = unit(Math.round(h.gain), 'm');
   $('sLoss').innerHTML = unit(Math.round(h.loss), 'm');
@@ -552,7 +564,7 @@ function renderHist() {
   el.innerHTML = hist.map((h, i) => {
     const d = new Date(h.start);
     return `<div class="hike"><h3>${esc(d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))} · ${esc(d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))}</h3>
-      <p>${km(h.dist)} km · ↑${Math.round(h.gain)} m ↓${Math.round(h.loss)} m · ${Math.round(h.kcal)} kcal · ${hms(h.elapsed)}</p>
+      <p>${km(h.dist)} km · ↑${Math.round(h.gain)} m ↓${Math.round(h.loss)} m${h.startAlt != null && h.endAlt != null ? ` · ${Math.round(h.startAlt)}→${Math.round(h.endAlt)} m` : ''} · ${Math.round(h.kcal)} kcal · ${hms(h.elapsed)}</p>
       <div class="acts"><button class="small" data-map="${i}">Map</button><button class="small" data-gpx="${i}">GPX</button><button class="small" data-del="${i}" aria-label="Delete hike">Delete</button></div></div>`;
   }).join('');
 }
