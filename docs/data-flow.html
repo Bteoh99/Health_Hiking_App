@@ -109,7 +109,7 @@ li span{color:var(--ink)}
     <g font-size="13" fill="currentColor">
       <text x="90" y="496">speed + slope</text><text x="90" y="514">× weight (ACSM)</text>
       <text x="260" y="496">add the step</text><text x="260" y="514">just walked</text>
-      <text x="430" y="496">count in 4 m steps</text><text x="430" y="514">gain · loss · high</text>
+      <text x="430" y="496">median, 4–15 m steps</text><text x="430" y="514">gain · loss · high</text>
     </g>
 
     <!-- bus in -->
@@ -164,7 +164,7 @@ li span{color:var(--ink)}
     <li><b>Smooth</b><span>Each new reading only pulls the track 40% of the way (altitude 30%), which irons out the few metres GPS wobbles by. Pause or resume restarts the position smoothing so no straight line is drawn across a break; altitude carries on, so height changed during a break is still counted.</span></li>
     <li><b>Movement check</b><span>If you've moved less than 5 m (more when accuracy is poor), you're treated as standing still and the app waits for the next reading, so resting doesn't add fake distance.</span></li>
     <li><b>Distance</b><span>The step from the last counted point to this one is measured over the Earth's curve and added to the total.</span></li>
-    <li><b>Elevation</b><span>Height changes only count once they reach 4 m, so altitude noise isn't counted as climbing. They add to gain or loss and update the highest point. At Finish the last few metres below 4 m are counted too, so start altitude + gain − loss = finish altitude.</span></li>
+    <li><b>Elevation</b><span>Altitude readings the phone rates worse than 40 m are dropped. Each step uses the median of the readings since the last step, smoothed over the distance walked, so GPS altitude wander and spikes are not counted as climbing. Height changes count once they reach a step sized to the GPS quality (4–15 m). At Finish the leftover is counted too, so start altitude + gain − loss = finish altitude.</span></li>
     <li><b>Calories</b><span>Your speed and the slope of the climb go into the ACSM walking equation, multiplied by your body weight plus backpack.</span></li>
     <li><b>Hike record</b><span>The point and new totals are saved to the phone's storage after every step, so closing the app mid-hike loses nothing. The screen redraws, and the timer updates time and pace every second.</span></li>
     <li><b>Finish</b><span>The hike moves to Past hikes on the phone, where you can export it as a GPX file for other apps or maps.</span></li>

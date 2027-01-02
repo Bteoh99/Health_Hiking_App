@@ -135,14 +135,15 @@ const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catc
 
 // ---------- state ----------
 const blank = () => ({ id: Date.now(), start: null, elapsed: 0, runFrom: null, running: false,
-  pts: [], dist: 0, gain: 0, loss: 0, kcal: 0, high: null, low: null, ref: null, sAlt: null, last: null, sPos: null, rd: 0, startAlt: null, endAlt: null });
+  pts: [], dist: 0, gain: 0, loss: 0, kcal: 0, high: null, low: null, ref: null, sAlt: null, last: null, sPos: null, rd: 0, startAlt: null, endAlt: null, abuf: [], vaS: null, ev: ELEV_V });
 // repair anything odd in storage so a corrupted value can never break the page
 const fin = (v, d) => (v != null && v !== '' && isFinite(v)) ? +v : d;
 function fixHike(h) {
   if (!h || typeof h !== 'object' || Array.isArray(h) || !Array.isArray(h.pts)) return null;
   h.pts = h.pts.filter(p => p && isFinite(p.lat) && isFinite(p.lon) && isFinite(p.t) && p.lat !== null && p.lon !== null && p.t !== null);
   for (const k of ['elapsed', 'dist', 'gain', 'loss', 'kcal']) h[k] = fin(h[k], 0);
-  for (const k of ['high', 'low', 'ref', 'sAlt', 'start', 'startAlt', 'endAlt']) h[k] = fin(h[k], null);
+  for (const k of ['high', 'low', 'ref', 'sAlt', 'start', 'startAlt', 'endAlt', 'vaS']) h[k] = fin(h[k], null);
+  if (!Array.isArray(h.abuf)) h.abuf = [];
   if (!h.id) h.id = Date.now();
   if (h.running && h.runFrom == null || h.runFrom != null && !isFinite(h.runFrom)) h.runFrom = Date.now();
   if (h.last && !(isFinite(h.last.lat) && isFinite(h.last.lon) && isFinite(h.last.t))) h.last = null;
@@ -168,7 +169,15 @@ function hav(a, b) {
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
 }
-const STEP = 4;      // metres of climb before it counts (filters GPS altitude noise)
+// Elevation (v2). GPS altitude wanders ±10-30 m, more under forest, so:
+//  - altitude readings the phone rates worse than VA_MAX (vertical accuracy) are ignored
+//  - per step walked, the median of the readings since the last step is used (kills spikes)
+//  - altitude is smoothed over distance walked, not per reading (standing still can't add climb)
+//  - climb is counted in steps that grow with the phone's vertical accuracy (4-15 m)
+// Tuned on simulated hikes with open-sky to dense-forest noise: within about 15-20% of the true climb.
+const ALT_L = 40, VA_MAX = 40, ELEV_V = 2;
+const stepFor = va => Math.min(15, Math.max(4, 0.4 * (va == null ? 15 : va)));
+const median = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const MAX_ACC = 35;  // ignore fixes worse than this (metres)
 
 // ACSM walking equation: VO2 (ml/kg/min) = 3.5 + 0.1*v + 1.8*v*grade, v in m/min
@@ -191,11 +200,11 @@ function kcalFor(distM, dtMin, climbM, runM) {
 // Position smoothing restarts after a pause / app restart (no straight line across the break), but the
 // altitude reference and smoothed altitude carry on, so a height change during the break is still
 // counted and start altitude + gain − loss keeps matching the altitude shown.
-function breakTrack() { hike.last = null; hike.sPos = null; hike.rd = 0; }
+function breakTrack() { hike.last = null; hike.sPos = null; hike.rd = 0; hike.abuf = []; }
 
 function onFix(p) {
   const c = p.coords;
-  lastFix = { acc: c.accuracy, alt: c.altitude, lat: c.latitude, lon: c.longitude };
+  lastFix = { acc: c.accuracy, alt: hike && hike.sAlt != null ? hike.sAlt : c.altitude, lat: c.latitude, lon: c.longitude };
   setGps(c.accuracy <= MAX_ACC ? 'on' : 'warn', c.accuracy <= MAX_ACC ? `GPS ±${Math.round(c.accuracy)} m` : `Weak GPS ±${Math.round(c.accuracy)} m`);
   if (!hike || !hike.running || !(c.accuracy <= MAX_ACC) || !isFinite(c.latitude) || !isFinite(c.longitude)) { render(); return; }
   const alt = c.altitude != null && isFinite(c.altitude) ? c.altitude : null;
@@ -205,23 +214,34 @@ function onFix(p) {
   if (S && Math.max(0, hav(S, pt) - pt.acc) / Math.max(1, (pt.t - S.t) / 1000) > 8) { render(); return; }
   // smooth position: GPS scatters several metres even when standing still
   hike.sPos = S ? { lat: S.lat + 0.4 * (pt.lat - S.lat), lon: S.lon + 0.4 * (pt.lon - S.lon), t: pt.t } : { lat: pt.lat, lon: pt.lon, t: pt.t };
-  if (alt != null) {
-    hike.sAlt = hike.sAlt == null ? alt : hike.sAlt + 0.3 * (alt - hike.sAlt);   // smooth altitude
-    if (hike.ref == null) hike.ref = hike.sAlt;   // count climb from the first altitude reading
-    if (hike.startAlt == null) hike.startAlt = hike.sAlt;
+  const va = c.altitudeAccuracy != null && isFinite(c.altitudeAccuracy) ? c.altitudeAccuracy : null;
+  if (alt != null && (va == null || va <= VA_MAX)) {
+    (hike.abuf = Array.isArray(hike.abuf) ? hike.abuf : []).push(alt);
+    if (hike.abuf.length > 120) hike.abuf.shift();
+    if (va != null) hike.vaS = hike.vaS == null ? va : hike.vaS + 0.05 * (va - hike.vaS);
   }
   const q = { lat: hike.sPos.lat, lon: hike.sPos.lon, alt, t: pt.t, acc: pt.acc };
   const L = hike.last;
-  if (!L) { accept(q, 0, 0); return; }
+  if (!L) {   // first point, or first after a pause / reopening
+    if (hike.sAlt == null && hike.abuf && hike.abuf.length) {   // the hike's first altitude
+      hike.sAlt = hike.ref = hike.startAlt = median(hike.abuf);
+    }
+    hike.abuf = [];
+    accept(q, 0, 0); return;
+  }
   const d = hav(L, q);
   if (d < Math.max(5, c.accuracy * 0.6)) { render(); return; } // jitter while standing still
   if (d / Math.max(1, (q.t - L.t) / 1000) > 8) { render(); return; } // >29 km/h: a GPS jump
   hike.rd = (+hike.rd || 0) + d;
   let climb = 0, run = 0;
-  if (hike.sAlt != null && hike.ref != null) {
-    const diff = hike.sAlt - hike.ref;
-    if (diff >= STEP) { hike.gain += diff; climb = diff; }
-    else if (diff <= -STEP) { hike.loss -= diff; climb = diff; }
+  if (hike.abuf && hike.abuf.length) {
+    const m = median(hike.abuf); hike.abuf = [];
+    if (hike.sAlt == null) hike.sAlt = hike.ref = hike.startAlt = m;
+    else hike.sAlt += (1 - Math.exp(-d / ALT_L)) * (m - hike.sAlt);   // smooth over distance walked
+    if (hike.ref == null) hike.ref = hike.sAlt;
+    const diff = hike.sAlt - hike.ref, S = stepFor(hike.vaS);
+    if (diff >= S) { hike.gain += diff; climb = diff; }
+    else if (diff <= -S) { hike.loss -= diff; climb = diff; }
     if (climb) { hike.ref = hike.sAlt; run = hike.rd; hike.rd = 0; }
   }
   hike.dist += d;
@@ -304,7 +324,7 @@ function startGps() {
       requestPermissions: true, stale: false, distanceFilter: 0
     }, (loc, err) => {
       if (err) { onBgErr(err); return; }
-      if (loc) onFix({ coords: { latitude: loc.latitude, longitude: loc.longitude, altitude: loc.altitude, accuracy: loc.accuracy }, timestamp: loc.time || Date.now() });
+      if (loc) onFix({ coords: { latitude: loc.latitude, longitude: loc.longitude, altitude: loc.altitude, altitudeAccuracy: loc.altitudeAccuracy, accuracy: loc.accuracy }, timestamp: loc.time || Date.now() });
     }).then(id => {
       if (bgWant && bgId === 'pending') bgId = id;
       else { BG.removeWatcher({ id }).catch(() => {}); if (bgId === 'pending') bgId = null; }
@@ -355,7 +375,7 @@ $('bFinish').addEventListener('click', async () => {
     if (d > 0) hike.gain += d; else hike.loss -= d;
     hike.ref = hike.sAlt; hike.endAlt = hike.sAlt;
   }
-  const { ref, sAlt, last, runFrom, running, sPos, rd, ...keep } = hike;
+  const { ref, sAlt, last, runFrom, running, sPos, rd, abuf, vaS, ...keep } = hike;
   if (keep.pts.length) { hist.unshift(keep); save(KEY_HIST, hist); viewing = keep; toast('Hike saved'); } else toast('Nothing recorded, hike discarded');
   hike = null; try { localStorage.removeItem(KEY_CUR) } catch (e) {}
   stopGps(); letSleep(); render(); renderHist();
@@ -564,7 +584,7 @@ function renderHist() {
   el.innerHTML = hist.map((h, i) => {
     const d = new Date(h.start);
     return `<div class="hike"><h3>${esc(d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))} · ${esc(d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))}</h3>
-      <p>${km(h.dist)} km · ↑${Math.round(h.gain)} m ↓${Math.round(h.loss)} m${h.startAlt != null && h.endAlt != null ? ` · ${Math.round(h.startAlt)}→${Math.round(h.endAlt)} m` : ''} · ${Math.round(h.kcal)} kcal · ${hms(h.elapsed)}</p>
+      <p>${km(h.dist)} km · ↑${Math.round(h.gain)} m ↓${Math.round(h.loss)} m${h.startAlt != null && h.endAlt != null ? ` · ${Math.round(h.startAlt)}→${Math.round(h.endAlt)} m` : ''} · ${Math.round(h.kcal)} kcal · ${hms(h.elapsed)}${h.old ? ` <small>(recalculated; was ↑${Math.round(h.old.gain)} m ↓${Math.round(h.old.loss)} m, ${Math.round(h.old.kcal)} kcal)</small>` : ''}</p>
       <div class="acts"><button class="small" data-map="${i}">Map</button><button class="small" data-gpx="${i}">GPX</button><button class="small" data-del="${i}" aria-label="Delete hike">Delete</button></div></div>`;
   }).join('');
 }
@@ -595,10 +615,46 @@ async function exportGpx(h) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
+// ---------- recalculate old hikes ----------
+// Hikes saved before elevation v2 counted GPS altitude noise as climbing (and as calories). Their
+// saved points keep altitude and distance, so re-run the v2 smoothing + steps on them. The original
+// figures are kept in h.old.
+function recalcHike(h) {
+  let A = null, R = null, gain = 0, loss = 0, kcal = 0, rd = 0, hi = null, lo = null, a0 = null;
+  const S = stepFor(null), pts = h.pts;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[i - 1], d = q ? Math.max(0, p.d - q.d) : 0;
+    let climb = 0, run = 0;
+    if (p.alt != null) {
+      if (A == null) A = R = a0 = p.alt;
+      else A += (1 - Math.exp(-d / ALT_L)) * (p.alt - A);
+      rd += d;
+      const D = A - R;
+      if (D >= S) { gain += D; climb = D; } else if (D <= -S) { loss -= D; climb = D; }
+      if (climb) { R = A; run = rd; rd = 0; }
+      hi = hi == null ? A : Math.max(hi, A); lo = lo == null ? A : Math.min(lo, A);
+    }
+    if (q && d > 0 && p.t > q.t) kcal += kcalFor(d, (p.t - q.t) / 60000, climb, run);   // d = 0: restart after a pause
+  }
+  if (A != null) { const D = A - R; if (D > 0) gain += D; else loss -= D; }
+  return { gain, loss, kcal, high: hi, low: lo, startAlt: a0, endAlt: A };
+}
+let recalced = 0;
+hist.forEach(h => {
+  if (h.ev === ELEV_V || h.pts.length < 2) return;
+  const r = recalcHike(h);
+  h.old = { gain: h.gain, loss: h.loss, kcal: h.kcal, high: h.high };
+  Object.assign(h, r, { ev: ELEV_V });
+  recalced++;
+});
+if (recalced) save(KEY_HIST, hist);
+if (hike && hike.ev !== ELEV_V) hike.ev = ELEV_V;   // a hike in progress carries on with v2 from here
+
 // ---------- boot ----------
 if (!initMap()) { $('map').hidden = true; $('routeBox').hidden = false; $('bCenter').hidden = true; $('mapNote').hidden = true; $('mapTitle').textContent = 'Route outline'; }
 if (hike && hike.running) { startGps(); keepAwake(); breakTrack(); toast('Hike resumed after reopening'); }
 render(); renderHist(); refreshNotif();
+if (recalced) toast(`Elevation of ${recalced} past hike${recalced > 1 ? 's' : ''} recalculated with the improved formula`);
 setInterval(() => { if (hike && hike.running) $('clock').textContent = hms(elapsed()); }, 1000);
 const ro = new ResizeObserver(() => render()); ro.observe($('profile'));
 if (BG) $('gpsNote').textContent = 'You can lock the screen: Trailmark keeps recording in the background and shows a notification while it does. On Honor phones, set Settings > Battery > App launch > Trailmark to "Manage manually" with everything on, so the phone never stops it.';

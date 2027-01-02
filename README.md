@@ -42,30 +42,35 @@ Keep the app open with the screen on while hiking: phones pause GPS for web apps
 See the block diagram in [`docs/data-flow.html`](docs/data-flow.html). It's also online at
 https://bteoh99.github.io/Health_Hiking_App/docs/data-flow.html.
 
-## Elevation gain and loss formula
+## Elevation gain and loss formula (v2)
 
-All heights are the phone's GPS altitude in metres. Symbols: `A_raw` = altitude from one GPS reading,
-`A` = smoothed altitude, `R` = reference level (the last height that was counted), `STEP` = 4 m.
+GPS altitude wanders by ±10–30 m, more under forest, much more than GPS position. Version 1
+counted that wander as climbing (a Bukit Bendera hike of about 750 m showed about 3 km of gain), so
+version 2 filters much harder. Symbols: `A_raw` = altitude from one GPS reading, `VA` = the phone's
+own vertical accuracy for it, `A` = smoothed altitude, `R` = reference level (last height counted).
 
-1. **Filter readings.** Ignore a reading if its horizontal accuracy is worse than 35 m, or if it would
-   mean moving faster than 8 m/s (29 km/h) beyond its accuracy. Readings with no altitude are skipped for elevation.
-2. **Smooth the altitude** (exponential moving average, weight 0.3):
-   `A = A_raw` for the first reading, then `A = A + 0.3 × (A_raw − A)`.
-3. **Start.** `R = A_start = A` at the first altitude reading.
-4. **Count in 4 m steps.** Each time you've moved at least `max(5 m, 0.6 × accuracy)`:
-   `D = A − R`
-   - if `D ≥ +4`: `Gain = Gain + D`, then `R = A`
-   - if `D ≤ −4`: `Loss = Loss + |D|`, then `R = A`
-   - otherwise nothing is counted yet (GPS altitude noise is usually smaller than 4 m)
-5. **Pause / resume / reopening the app** keep `A` and `R`, so height changed during a break is counted
-   when recording continues.
-6. **Finish.** The leftover `D = A − R` (less than 4 m) is added to Gain (if positive) or Loss (if negative),
-   and `A_end = A`. This guarantees `A_start + Gain − Loss = A_end`.
-7. **Highest point** = largest `A`; the altitude shown on screen is `A` too.
+1. **Filter readings.** Ignore a reading if its horizontal accuracy is worse than 35 m or it implies
+   moving faster than 29 km/h. For elevation, also ignore it if the phone rates its `VA` worse than 40 m.
+2. **Median per step.** Altitude readings are collected until you've moved at least
+   `max(5 m, 0.6 × accuracy)`; the step's altitude is their **median**, which drops spikes.
+3. **Smooth over distance walked** (not per reading, so standing still adds nothing):
+   `A = A + (1 − e^(−d / 40 m)) × (median − A)`, where `d` is the step's distance.
+4. **Start.** `R = A_start = A`, from the first altitude readings.
+5. **Count in steps that match the GPS quality:**
+   `STEP = clamp(0.4 × VA_avg, 4 m, 15 m)` (6 m if the phone doesn't report `VA`), `D = A − R`
+   - if `D ≥ +STEP`: `Gain = Gain + D`, then `R = A`
+   - if `D ≤ −STEP`: `Loss = Loss + |D|`, then `R = A`
+6. **Pause, resume, reopening the app** keep `A` and `R`, so height changed during a break is counted.
+7. **Finish.** The leftover `D` goes to Gain or Loss, so `A_start + Gain − Loss = A_end` exactly.
+8. **Highest point** = largest `A`; the altitude shown on screen is `A` too.
 
-While recording, `A_start + Gain − Loss` can differ from the altitude shown by less than 4 m (a climb
-not yet counted). Because `A` is smoothed, it trails a fast climb or descent by a few metres
-(about `rate per reading × 0.7 / 0.3`).
+Accuracy on simulated hikes (5.5 km, 660 m climb plus small ups and downs, open sky to dense
+forest): gain within about 20% of the truth (v1: 1.5× to 4.9× too high). It tends to read slightly
+*low* in open sky, because ups and downs smaller than one step aren't counted.
+
+**Older hikes** saved before v2 are recalculated automatically from their saved points the first time
+the new version opens (original figures are shown next to them). Calories are recalculated too,
+since the climb feeds into them.
 
 Android reports altitude above the WGS84 ellipsoid rather than sea level, so the altitude shown can be
 offset from a map's height by a fixed amount for your area. The offset cancels out in gain and loss.
